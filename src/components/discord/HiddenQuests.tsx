@@ -2,7 +2,7 @@
 
 import { useAppStore, type QuestData } from "@/lib/store";
 import { GUILD_INVITE_URL, REQUIRED_GUILD_ID } from "@/lib/guildConfig";
-import { buildDiscordHeaders } from "@/lib/deviceIdentity";
+import { buildDiscordHeaders, getDeviceIdentity } from "@/lib/deviceIdentity";
 import { waitIfPaused, withSessionHandoff } from "@/lib/sessionGate";
 import { enrollQuestBrowser } from "@/lib/questActions";
 import { recordSnapshot, lastSnapshot, diffSnapshots, describeDiff } from "@/lib/sessionTrace";
@@ -1261,93 +1261,91 @@ export default function HiddenQuests() {
     for (const cc of countryCodes) {
       lastCountryCode = cc;
       try {
-        // Owner chốt: ấn nhận quest ẩn là đi THẲNG qua proxy đúng nước của quest
-        // (mở proxy → enroll đúng một request → đóng ngay, không ghim vào token).
-        // KHÔNG thử IP nhà trước nữa.
-        lastRes = null;
-        try {
-          // Hai IP không được chồng lên nhau: web im lặng 8s, gửi đúng một
-          // request enroll qua proxy nước quest, rồi im thêm 15s trước khi
-          // hoạt động lại từ IP nhà.
-          // Owner chốt 27/11/2026: "chỉ cần khác IP là cho cút" — đổi IP sang
-          // proxy để enroll làm Discord revoke token ngay, cả khi enroll thành
-          // công lẫn thất bại. Vì vậy nhận quest ẩn TỪ CHÍNH IP NHÀ, cùng phiên
-          // với trình duyệt. Quest khoá vùng khác sẽ bị Discord từ chối, nhưng
-          // token không bị revoke.
-          addLog({
-            level: "info",
-            message: `Nhận "${quest.name}" từ chính IP nhà (không đổi IP)`,
-            timestamp: Date.now(),
-          });
-          const r = await enrollQuestBrowser(token, quest.id, {
+        // Owner chốt 29/11/2026: nhận quest ẩn đi QUA PROXY đúng nước của quest,
+        // gửi kèm NGUYÊN dữ liệu thiết bị đã dùng lúc đăng nhập (UA,
+        // super-properties, fingerprint, installation-id, locale, timezone,
+        // debug-options, accept-language) để Discord thấy cùng một client, chỉ
+        // khác IP.
+        const device = getDeviceIdentity(token);
+        addLog({
+          level: "info",
+          message: `Nhận "${quest.name}" qua proxy ${cc}${device ? " · dữ liệu thiết bị y hệt lúc đăng nhập" : " · chưa có dữ liệu thiết bị"}`,
+          timestamp: Date.now(),
+        });
+        const r = await fetch("/api/quests/hidden-enroll", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            token,
+            questId: quest.id,
+            countryCode: cc,
+            isMobile: quest.type === "WATCH_VIDEO_ON_MOBILE",
+            questData: quest,
+            identity: device
+              ? {
+                  userAgent: device.userAgent,
+                  superProperties: device.superProperties,
+                  fingerprint: device.fingerprint,
+                  installationId: device.installationId,
+                  locale: device.locale,
+                  timezone: device.timezone,
+                  debugOptions: device.debugOptions,
+                  acceptLanguage: device.acceptLanguageHeader,
+                }
+              : undefined,
+          }),
+        });
+        const j = (await r.json().catch(() => null)) as
+          | { success?: boolean; message?: string; error?: string; discordCode?: number; proxyError?: string }
+          | null;
+        data = {
+          success: j?.success === true,
+          message: j?.message || j?.error,
+          status: r.status,
+          error: j?.error,
+          discordCode: j?.discordCode,
+          proxyError: j?.proxyError,
+        };
+        addLog({
+          level: data.success ? "success" : "warn",
+          message: data.success
+            ? `Đã nhận "${quest.name}" qua proxy ${cc}`
+            : `Proxy ${cc} trả: ${data.error || data.message || "không rõ"}`,
+          timestamp: Date.now(),
+        });
+        if (data.success) break;
+        // 429 = quá nhiều request: dừng hẳn, đếm ngược, không gửi thêm.
+        if (r.status === 429 || data.discordCode === 429 || /rate limit|giới hạn tần suất/i.test(String(data.error || ""))) {
+          const wait = 30;
+          setEnrollCooldown(wait);
+          addLog({ level: "warn", message: `Discord giới hạn tần suất — chờ ${wait}s rồi thử lại`, timestamp: Date.now() });
+          break;
+        }
+        // Không có proxy đúng nước hoặc proxy không nối được → mới dùng IP nhà.
+        const proxyUnavailable =
+          data.proxyError === "no_proxy_country" ||
+          data.proxyError === "proxy_unreachable" ||
+          data.proxyError === "no_proxy" ||
+          data.proxyError === "full" ||
+          data.proxyError === "proxy_disabled";
+        if (proxyUnavailable) {
+          addLog({ level: "warn", message: `Không dùng được proxy ${cc} — nhận tạm từ IP nhà`, timestamp: Date.now() });
+          const br = await enrollQuestBrowser(token, quest.id, {
             isMobile: quest.type === "WATCH_VIDEO_ON_MOBILE",
             questData: quest,
           });
           data = {
-            success: r.success,
-            message: r.message,
-            status: r.status,
-            error: r.success ? undefined : r.message,
+            success: br.success,
+            message: br.message,
+            status: br.status,
+            error: br.success ? undefined : br.message,
           };
           addLog({
-            level: r.success ? "success" : "warn",
-            message: r.success
-              ? `Đã nhận "${quest.name}" từ IP nhà — token an toàn`
-              : `Không nhận được "${quest.name}": ${r.message}`,
+            level: br.success ? "success" : "warn",
+            message: br.success ? `Đã nhận "${quest.name}" từ IP nhà` : `Không nhận được "${quest.name}": ${br.message}`,
             timestamp: Date.now(),
           });
-        } catch { /* giữ lỗi cũ */ }
-        if (data.success) break;
-        // 429 = quá nhiều request. Dừng hẳn, bật đếm ngược, KHÔNG thử proxy
-        // (thử thêm chỉ làm Discord phạt lâu hơn).
-        if (r.status === 429 || /rate limit|giới hạn tần suất/i.test(r.message)) {
-          const wait = Math.max(5, Math.ceil(r.retryAfter ?? 15));
-          setEnrollCooldown(wait);
-          addLog({
-            level: "warn",
-            message: `Discord giới hạn tần suất — chờ ${wait}s rồi thử lại, không gửi thêm request`,
-            timestamp: Date.now(),
-          });
-          break;
         }
-        // Discord trả 260008 / 404 = tài khoản không thấy quest này, gần như luôn
-        // là quest khoá vùng. Owner yêu cầu đảm bảo có kết nối proxy, nên thử
-        // ĐÚNG MỘT lần qua proxy đúng nước quest (chấp nhận rủi ro revoke).
-        const unknownQuest = data.status === 404 || /260008|Unknown Quest/i.test(String(data.message || data.error || ""));
-        if (unknownQuest && cc) {
-          addLog({
-            level: "warn",
-            message: `Quest khoá vùng ${cc} — thử nhận qua proxy ${cc} (có thể bị revoke)`,
-            timestamp: Date.now(),
-          });
-          try {
-            const rp = await fetch("/api/quests/hidden-enroll", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                token,
-                questId: quest.id,
-                countryCode: cc,
-                isMobile: quest.type === "WATCH_VIDEO_ON_MOBILE",
-                questData: quest,
-              }),
-            });
-            const jp = await rp.json().catch(() => null);
-            if (jp?.success) {
-              data = { success: true, message: jp.message || `Đã nhận qua proxy ${cc}` };
-            } else if (jp) {
-              data = { ...data, error: jp.error || data.error, proxyError: jp.proxyDisabled ? "proxy_disabled" : data.proxyError };
-            }
-            addLog({
-              level: jp?.success ? "success" : "warn",
-              message: jp?.success
-                ? `Đã nhận "${quest.name}" qua proxy ${cc}`
-                : `Proxy ${cc} không nhận được: ${jp?.error || jp?.message || "lỗi"}`,
-              timestamp: Date.now(),
-            });
-          } catch { /* giữ lỗi cũ */ }
-        }
-        if (data.success) break;
         break;
         // If proxy error (no_proxy or full), try next country
         if (data.proxyError === "full" || data.proxyError === "no_proxy") {

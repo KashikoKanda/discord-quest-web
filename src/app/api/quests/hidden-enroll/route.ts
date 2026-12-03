@@ -155,7 +155,7 @@ export async function POST(request: NextRequest) {
   // nước quest, enroll một request, đóng ngay, KHÔNG ghim vào token. Phiên
   // trình duyệt ở IP nhà vẫn chạy song song (owner chốt: giữ IP gốc).
   try {
-    const { token, questId, countryCode, tokenId: clientTokenId, isMobile, questData } = await request.json();
+    const { token, questId, countryCode, tokenId: clientTokenId, isMobile, questData, identity: bodyIdentity } = await request.json();
 
     if (!token || !questId || !countryCode) {
       return NextResponse.json({ error: "Thiếu token, questId hoặc countryCode" }, { status: 400 });
@@ -237,42 +237,15 @@ export async function POST(request: NextRequest) {
         warmupErr instanceof Error ? warmupErr.message : String(warmupErr));
     }
 
-    // Nếu proxy không ra được mạng → fallback trực tiếp
+    // Proxy không ra được mạng thì DỪNG. Tuyệt đối không gửi token từ IP Render:
+    // đó đúng là mẫu "cùng token, hai IP" làm Discord thu hồi phiên.
     if (!proxyOk) {
-      console.log("[HiddenEnroll] Proxy không kết nối được, thử trực tiếp...");
-      const { discordFetch } = await import("@/lib/discord");
-      const body = JSON.stringify({
-        location: isMobile ? 12 : 11,
-        is_targeted: false,
-        metadata_sealed: null,
-        traffic_metadata_raw: (questData?.traffic_metadata_raw as string) || null,
-        traffic_metadata_sealed: (questData?.traffic_metadata_sealed as string) || null,
-      });
-
-      const directRes = await discordFetch(token, `/quests/${questId}/enroll`, {
-        method: "POST",
-        body,
-        headers: { AndroidRequest: isMobile ? "true" : "false" },
-      }, tokenId);
-
-      if (directRes.ok || directRes.status === 204) {
-        let enrollData: unknown = null;
-        try { enrollData = await directRes.json(); } catch {}
-        return NextResponse.json({
-          success: true,
-          message: `Đã nhận quest (kết nối trực tiếp — proxy không khả dụng)`,
-          proxyInfo: { country: proxy.countryCode || countryCode, ip: proxy.host, port: proxy.port },
-          enrollData,
-        });
-      }
-
-      const errText = await directRes.text().catch(() => "");
-      const directError = parseDiscordError(directRes.status, errText);
+      console.log(`[HiddenEnroll] Proxy ${countryCode} không kết nối được — dừng, không gửi token từ IP server`);
       return NextResponse.json({
         success: false,
-        discordCode: directError.code,
-        error: directError.message,
-      });
+        proxyError: "proxy_unreachable",
+        error: `Proxy ${String(countryCode).toUpperCase()} không kết nối được. Không gửi token từ IP server để tránh revoke.`,
+      }, { status: 502 });
     }
 
     // 3. Build super-properties
@@ -299,6 +272,32 @@ export async function POST(request: NextRequest) {
       ? webHeaders(userIdFromToken(token), tokenId)
       : {};
 
+    // IDENTITY 1:1 TỪ TRÌNH DUYỆT: dữ liệu thiết bị owner dán từ Console được
+    // gửi kèm nên request qua proxy khai đúng UA / super-properties / fingerprint
+    // / installation-id / locale / timezone / debug-options / accept-language y
+    // hệt phiên đăng nhập. Chỉ IP đổi, danh tính không đổi.
+    type IdentityPayload = {
+      userAgent?: string;
+      superProperties?: string;
+      fingerprint?: string;
+      installationId?: string;
+      locale?: string;
+      timezone?: string;
+      debugOptions?: string;
+      acceptLanguage?: string;
+    };
+    const id = (bodyIdentity || {}) as IdentityPayload;
+    const idUA = id.userAgent || userAgent;
+    const idSP = id.superProperties || superProps;
+    const idLocale = id.locale || locale;
+    const idTz = id.timezone || timezone;
+    const uaIsMobile = /Android|iPhone|iPad|Mobile/i.test(idUA);
+    const chUaMobile = uaIsMobile ? "?1" : "?0";
+    const chUaPlatform = /Android/i.test(idUA) ? '"Android"' : /iPhone|iPad/i.test(idUA) ? '"iOS"' : '"Windows"';
+    if (bodyIdentity) {
+      console.log(`[HiddenEnroll] Identity từ trình duyệt: UA ${idUA.slice(0, 40)}… | locale ${idLocale} | tz ${idTz} | fp ${id.fingerprint ? "có" : "không"}`);
+    }
+
     // 4. Enroll qua proxy
     const body = JSON.stringify({
       location: isMobile ? 12 : 11,
@@ -314,17 +313,20 @@ export async function POST(request: NextRequest) {
       headers: {
         "Authorization": token.replace(/^Bot\s+/i, ""),
         "Content-Type": "application/json",
-        "User-Agent": userAgent,
-        "x-super-properties": superProps,
-        "x-debug-options": "bugReporterEnabled",
-        "x-discord-locale": locale,
-        "x-discord-timezone": timezone,
+        "User-Agent": idUA,
+        "x-super-properties": idSP,
+        "x-debug-options": id.debugOptions || "bugReporterEnabled",
+        "x-discord-locale": idLocale,
+        "x-discord-timezone": idTz,
         "origin": "https://discord.com",
         "referer": "https://discord.com/channels/@me",
         "pragma": "no-cache",
         ...enrollIdentity,
-        "sec-ch-ua-mobile": "?0",
-        "sec-ch-ua-platform": '"Windows"',
+        ...(id.fingerprint ? { "X-Fingerprint": id.fingerprint } : {}),
+        ...(id.installationId ? { "X-Installation-Id": id.installationId } : {}),
+        ...(id.acceptLanguage ? { "Accept-Language": id.acceptLanguage } : {}),
+        "sec-ch-ua-mobile": chUaMobile,
+        "sec-ch-ua-platform": chUaPlatform,
         "sec-fetch-dest": "empty",
         "sec-fetch-mode": "cors",
         "sec-fetch-site": "same-origin",
