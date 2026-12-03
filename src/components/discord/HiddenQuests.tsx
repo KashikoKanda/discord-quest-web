@@ -680,6 +680,20 @@ export default function HiddenQuests() {
   // true ngay từ lần render đầu cho tới khi kiểm tra guild xong: chặn việc lóe
   // thẻ "Chỉ dành cho thành viên" trong lúc chờ Discord trả lời.
   const [checking, setChecking] = useState(true);
+  // CÔNG TẮC PROXY VÙNG — mặc định TẮT. Bằng chứng 27/11 và 4/12: nhận quest ẩn
+  // qua proxy nước khác (dù identity y hệt) vẫn làm Discord thu hồi token ngay
+  // sau khi enroll thành công. Đường an toàn là nhận từ chính IP nhà; muốn thử
+  // quest khoá vùng thì phải tự bật công tắc này và chấp nhận mất token.
+  const [allowRegionProxy, setAllowRegionProxy] = useState<boolean>(() => {
+    try { return localStorage.getItem("dqa_allow_region_proxy") === "1"; } catch { return false; }
+  });
+  const toggleRegionProxy = useCallback(() => {
+    setAllowRegionProxy((v) => {
+      const next = !v;
+      try { localStorage.setItem("dqa_allow_region_proxy", next ? "1" : "0"); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
   const [quests, setQuests] = useState<QuestData[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1261,6 +1275,49 @@ export default function HiddenQuests() {
     for (const cc of countryCodes) {
       lastCountryCode = cc;
       try {
+        if (!allowRegionProxy) {
+          // ĐƯỜNG AN TOÀN (mặc định): nhận từ chính IP nhà, cùng phiên với trình
+          // duyệt. Không đổi IP nên Discord không thu hồi token. Quest khoá vùng
+          // sẽ bị từ chối — đó là cái giá để giữ token.
+          addLog({
+            level: "info",
+            message: `Nhận "${quest.name}" từ IP nhà (chế độ an toàn, không đổi IP)`,
+            timestamp: Date.now(),
+          });
+          const br = await enrollQuestBrowser(token, quest.id, {
+            isMobile: quest.type === "WATCH_VIDEO_ON_MOBILE",
+            questData: quest,
+          });
+          data = {
+            success: br.success,
+            message: br.message,
+            status: br.status,
+            error: br.success ? undefined : br.message,
+          };
+          addLog({
+            level: br.success ? "success" : "warn",
+            message: br.success
+              ? `Đã nhận "${quest.name}" từ IP nhà`
+              : `Không nhận được "${quest.name}": ${br.message}`,
+            timestamp: Date.now(),
+          });
+          if (data.success) break;
+          if (br.status === 429) {
+            const wait = Math.max(5, Math.ceil(br.retryAfter ?? 30));
+            setEnrollCooldown(wait);
+            addLog({ level: "warn", message: `Discord giới hạn tần suất — chờ ${wait}s`, timestamp: Date.now() });
+            break;
+          }
+          if (/260008|Unknown Quest|không thấy quest/i.test(String(br.message || ""))) {
+            addLog({
+              level: "warn",
+              message: `"${quest.name}" khoá vùng — bật công tắc "Proxy vùng" nếu chấp nhận đổi IP và mất token`,
+              timestamp: Date.now(),
+            });
+          }
+          break;
+        }
+
         // Owner chốt 29/11/2026: nhận quest ẩn đi QUA PROXY đúng nước của quest,
         // gửi kèm NGUYÊN dữ liệu thiết bị đã dùng lúc đăng nhập (UA,
         // super-properties, fingerprint, installation-id, locale, timezone,
@@ -1687,6 +1744,22 @@ export default function HiddenQuests() {
             <FilterTab active={questFilter === "video"} color={FILTER_COLORS.video} onClick={() => setQuestFilter("video")} icon={<Video className="w-3.5 h-3.5" />} />
             <FilterTab active={questFilter === "game"} color={FILTER_COLORS.game} onClick={() => setQuestFilter("game")} icon={<Gamepad2 className="w-3.5 h-3.5" />} />
             {/* 18+ toggle */}
+            <button
+              onClick={toggleRegionProxy}
+              className="flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] sm:text-[10px] font-bold transition-colors border cursor-pointer select-none"
+              style={{
+                backgroundColor: allowRegionProxy ? "rgba(246,96,111,0.15)" : "rgba(255,255,255,0.04)",
+                borderColor: allowRegionProxy ? "rgba(246,96,111,0.35)" : "rgba(255,255,255,0.08)",
+                color: allowRegionProxy ? "#F6606F" : "rgba(255,255,255,0.45)",
+              }}
+              title={
+                allowRegionProxy
+                  ? "Đang nhận quest khoá vùng qua proxy nước khác — RỦI RO MẤT TOKEN"
+                  : "Chế độ an toàn: chỉ nhận từ IP nhà, không đổi IP, không mất token"
+              }
+            >
+              {allowRegionProxy ? "PROXY VÙNG: BẬT" : "PROXY VÙNG: TẮT"}
+            </button>
             <button
               onClick={() => setHide18Plus(v => !v)}
               className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] sm:text-[10px] font-bold transition-colors border cursor-pointer select-none ml-0.5"
