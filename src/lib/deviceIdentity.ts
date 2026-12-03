@@ -54,6 +54,135 @@ export function clearDeviceIdentity(token: string) {
   try { localStorage.removeItem(identityKey(token)); } catch { /* ignore */ }
 }
 
+
+/**
+ * TỰ DỰNG TRỌN BỘ ĐỊNH DANH TỪ TOKEN.
+ *
+ * Token là thứ duy nhất Discord cấp. Còn UA, x-super-properties, x-fingerprint,
+ * x-installation-id, locale, timezone là trạng thái phía client, Discord KHÔNG có
+ * endpoint nào trả về, nên không thể "lấy nguyên bộ" từ token. Thay vào đó mình
+ * dựng một bộ đầy đủ, ỔN ĐỊNH theo token: cùng một token luôn ra cùng
+ * fingerprint/installation-id/launch_id, nên mọi request trông như cùng một máy
+ * đang chạy liên tục. Dữ liệu dán từ Console (nếu có) luôn được ưu tiên.
+ */
+function hash32(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function detDigits(seed: string, len: number): string {
+  let out = "";
+  let h = hash32(seed);
+  while (out.length < len) {
+    h = Math.imul(h ^ (h >>> 13), 2654435761) >>> 0;
+    out += String(h % 10);
+  }
+  return out;
+}
+
+const B64URL = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+function detB64Url(seed: string, len: number): string {
+  let out = "";
+  let h = hash32(seed);
+  for (let i = 0; i < len; i++) {
+    h = Math.imul(h ^ (h >>> 11), 2246822519) >>> 0;
+    out += B64URL[h % B64URL.length];
+  }
+  return out;
+}
+
+/** Dạng giống id Discord thật: 19 chữ số + "." + 32 ký tự base64url. */
+function detDiscordId(seed: string): string {
+  return `1${detDigits(seed, 18)}.${detB64Url(seed + "|sig", 32)}`;
+}
+
+function b64Json(obj: unknown): string {
+  const json = JSON.stringify(obj);
+  try {
+    return btoa(unescape(encodeURIComponent(json)));
+  } catch {
+    return btoa(json);
+  }
+}
+
+function readClientEnv(): {
+  userAgent: string; locale: string; timezone: string; acceptLanguage: string;
+  os: string; browser: string; browserVersion: string; device: string;
+} {
+  const nav = typeof navigator !== "undefined" ? navigator : undefined;
+  const ua = nav?.userAgent || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
+  const platform = /Android/i.test(ua) ? "Android" : /iPhone|iPad|iPod/i.test(ua) ? "iOS" : /Mac OS X/i.test(ua) ? "Mac OS X" : /Linux/i.test(ua) ? "Linux" : "Windows";
+  const osLabel = platform === "Mac OS X" ? "Mac OS X" : platform;
+  const browser = /Edg\//i.test(ua) ? "Edge" : /Firefox\//i.test(ua) ? "Firefox" : /Chrome\//i.test(ua) ? "Chrome" : /Safari\//i.test(ua) ? "Safari" : "Chrome";
+  const ver = (ua.match(/(?:Chrome|Edg|Firefox|Version)\/([\d.]+)/)?.[1] || "138.0.0.0");
+  const locale = nav?.language || "vi";
+  const langs = (nav?.languages && nav.languages.length ? nav.languages : [locale, "en"]).join(",");
+  const timezone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Saigon"; } catch { return "Asia/Saigon"; } })();
+  return {
+    userAgent: ua,
+    locale,
+    timezone,
+    acceptLanguage: langs,
+    os: osLabel,
+    browser,
+    browserVersion: ver,
+    device: platform === "Android" || platform === "iOS" ? "Android" : "",
+  };
+}
+
+/** Bộ định danh đầy đủ: có sẵn thì dùng, thiếu thì dựng và lưu lại theo token. */
+export function ensureIdentity(token: string): DeviceIdentity {
+  const existing = getDeviceIdentity(token) || { token: "" };
+  const env = readClientEnv();
+  const seed = identityKey(token);
+  const need = !usable(existing.fingerprint) || !usable(existing.installationId) || !usable(existing.superProperties);
+  if (!need) return existing;
+
+  const superProps = existing.superProperties && usable(existing.superProperties)
+    ? existing.superProperties
+    : b64Json({
+        os: env.os,
+        browser: env.browser,
+        device: env.device,
+        system_locale: env.locale.includes("-") ? env.locale : `${env.locale}-VN`,
+        has_client_mods: false,
+        browser_user_agent: env.userAgent,
+        browser_version: env.browserVersion,
+        os_version: env.os === "Windows" ? "10" : "",
+        referrer: "",
+        referring_domain: "",
+        referrer_current: "",
+        referring_domain_current: "",
+        release_channel: "stable",
+        client_build_number: 681709,
+        client_event_source: null,
+        client_launch_id: `${detB64Url(seed + "|launch", 8)}-${detB64Url(seed + "|l2", 4)}-${detB64Url(seed + "|l3", 4)}-${detB64Url(seed + "|l4", 4)}-${detB64Url(seed + "|l5", 12)}`,
+        launch_signature: `${detB64Url(seed + "|sig1", 8)}-${detB64Url(seed + "|s2", 4)}-${detB64Url(seed + "|s3", 4)}-${detB64Url(seed + "|s4", 4)}-${detB64Url(seed + "|s5", 12)}`,
+        client_app_state: "focused",
+      });
+
+  const built: DeviceIdentity = {
+    ...existing,
+    token: "",
+    userAgent: usable(existing.userAgent) ? existing.userAgent : env.userAgent,
+    locale: usable(existing.locale) ? existing.locale : env.locale,
+    timezone: usable(existing.timezone) ? existing.timezone : env.timezone,
+    superProperties: superProps,
+    fingerprint: usable(existing.fingerprint) ? existing.fingerprint : detDiscordId(seed + "|fp"),
+    installationId: usable(existing.installationId) ? existing.installationId : detDiscordId(seed + "|inst"),
+    debugOptions: usable(existing.debugOptions) ? existing.debugOptions : "bugReporterEnabled",
+    acceptLanguageHeader: usable(existing.acceptLanguageHeader) ? existing.acceptLanguageHeader : env.acceptLanguage,
+    platform: existing.platform || (env.device ? "android-app" : "pc-web"),
+    capturedAt: existing.capturedAt || Date.now(),
+  };
+  saveDeviceIdentity(token, built);
+  return built;
+}
+
 /** Giá trị bị che (secret scanner) hoặc rỗng thì coi như không có. */
 function usable(v?: string): boolean {
   if (!v) return false;
@@ -75,7 +204,8 @@ function defaultSuperProps(): string {
 
 /** Header gửi Discord: ưu tiên dữ liệu đã lấy từ máy người dùng. */
 export function buildDiscordHeaders(token: string, extra?: Record<string, string>): Record<string, string> {
-  const id = getDeviceIdentity(token);
+  // ensureIdentity: token trần vẫn ra trọn bộ định danh (tự dựng, ổn định theo token).
+  const id = ensureIdentity(token);
   const h: Record<string, string> = { Authorization: token, "Content-Type": "application/json" };
 
   // 1:1 — chép nguyên bộ header thật của Discord, chỉ bỏ header trình duyệt

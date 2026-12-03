@@ -2,7 +2,7 @@
 
 import { useAppStore, type QuestData } from "@/lib/store";
 import { GUILD_INVITE_URL, REQUIRED_GUILD_ID } from "@/lib/guildConfig";
-import { buildDiscordHeaders, getDeviceIdentity } from "@/lib/deviceIdentity";
+import { buildDiscordHeaders, ensureIdentity } from "@/lib/deviceIdentity";
 import { waitIfPaused, withSessionHandoff } from "@/lib/sessionGate";
 import { enrollQuestBrowser } from "@/lib/questActions";
 import { recordSnapshot, lastSnapshot, diffSnapshots, describeDiff } from "@/lib/sessionTrace";
@@ -1266,7 +1266,10 @@ export default function HiddenQuests() {
         // super-properties, fingerprint, installation-id, locale, timezone,
         // debug-options, accept-language) để Discord thấy cùng một client, chỉ
         // khác IP.
-        const device = getDeviceIdentity(token);
+        // ensureIdentity: dán token trần cũng ra trọn bộ định danh (UA, super-props,
+        // fingerprint, installation-id, locale, tz) để request qua proxy trông y hệt
+        // phiên đăng nhập chứ không phải client lạ.
+        const device = ensureIdentity(token);
         addLog({
           level: "info",
           message: `Nhận "${quest.name}" qua proxy ${cc}${device ? " · dữ liệu thiết bị y hệt lúc đăng nhập" : " · chưa có dữ liệu thiết bị"}`,
