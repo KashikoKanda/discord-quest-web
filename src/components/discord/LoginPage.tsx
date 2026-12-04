@@ -367,10 +367,50 @@ function TokenLogin({ onLoginSuccess, parentLoading, proxyCountry }: {
   );
 
   if (authMode === "email") {
+    // Đăng nhập email/mật khẩu PHẢI chạy từ máy owner (IP nhà): Discord chặn
+    // request /auth/login mang Origin của web (50067 "Invalid request origin"),
+    // mà trình duyệt không cho sửa Origin. Chạy script trên máy thì request đi
+    // từ IP nhà, không qua server, không qua proxy — đúng yêu cầu "dùng IP nhà".
+    const cmd = "node scripts/local-login.mjs";
     return (
       <div>
         {modeTabs}
-        <EmailLogin onLoginSuccess={onLoginSuccess} parentLoading={loading} />
+        <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-3">
+          <p className="mb-2 text-[11px] font-semibold text-white/70">
+            Đăng nhập email + mật khẩu từ IP nhà
+          </p>
+          <ol className="mb-3 space-y-1.5">
+            {[
+              "Mở Terminal (hoặc Termux trên điện thoại) tại thư mục dự án.",
+              `Chạy lệnh bên dưới, nhập email và mật khẩu Discord.`,
+              "Script in ra một khối JSON — dán nguyên khối đó vào tab Token.",
+            ].map((t, i) => (
+              <li key={i} className="flex gap-2 text-[11px] leading-relaxed text-white/55">
+                <span className="mt-[1px] flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-[9.5px] font-semibold text-white/60">
+                  {i + 1}
+                </span>
+                <span>{t}</span>
+              </li>
+            ))}
+          </ol>
+          <div className="mb-2 flex items-center gap-2 rounded-lg border border-white/[0.07] bg-black/30 px-2.5 h-9">
+            <code className="flex-1 min-w-0 truncate text-[11px] font-mono text-[#B9BFFF]">{cmd}</code>
+            <button
+              type="button"
+              onClick={async () => {
+                try { await navigator.clipboard.writeText(cmd); } catch { /* ignore */ }
+              }}
+              className="shrink-0 h-6 px-2 rounded-md text-[10.5px] font-semibold bg-[#5865F2]/15 border border-[#5865F2]/30 text-[#B9BFFF] hover:bg-[#5865F2]/25 transition-colors"
+            >
+              Copy
+            </button>
+          </div>
+          <p className="text-[10.5px] leading-relaxed text-white/35">
+            Không dùng form trên web được: Discord từ chối mọi request đăng nhập mang Origin của trang
+            này. Chạy trên máy thì token sinh ra ngay tại IP nhà, sau đó quest cũng chạy từ IP đó nên
+            không có chuyện hai IP.
+          </p>
+        </div>
       </div>
     );
   }
