@@ -18,6 +18,8 @@
 import { randomUUID } from "node:crypto";
 import { initBuildVersion, getBuildVersion } from "./discord";
 import { pickRandomUA, pickSessionUA, buildSuperProperties, buildDiscordHeaders, type UABundle } from "./uaPool";
+import https from "node:https";
+import { HttpsProxyAgent } from "https-proxy-agent";
 
 // Re-export for backwards compat
 export function getVersions() {
