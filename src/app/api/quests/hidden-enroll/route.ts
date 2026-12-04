@@ -182,23 +182,13 @@ export async function POST(request: NextRequest) {
     // (sticky 24h, mỗi UID một proxy); sau khi enroll xong là quay về proxy cũ.
     const wantCountry = String(countryCode).toUpperCase();
 
-    // Chặn nhảy nước liên tục cho cùng một token.
+    // Owner chốt 5/12/2026: KHÔNG áp dụng cơ chế khoá nước của commit 146808e9.
+    // Giữ lại đúng phần ghi log để còn dấu vết khi soi log Render.
     const lock = countryLocks.get(tokenId);
-    if (lock && lock.country !== wantCountry && force !== true && Date.now() - lock.at < COUNTRY_LOCK_MS) {
-      const mins = Math.max(1, Math.ceil((COUNTRY_LOCK_MS - (Date.now() - lock.at)) / 60000));
-      console.log(`[HiddenEnroll] KHOÁ NƯỚC: token đang ${lock.country}, xin ${wantCountry}, còn ${mins} phút — từ chối`);
-      return NextResponse.json({
-        success: false,
-        proxyError: "country_locked",
-        lockedCountry: lock.country,
-        lockedMinutesLeft: mins,
-        error: `Token đang khoá nước ${lock.country}, còn ${mins} phút. Nhảy sang ${wantCountry} ngay sẽ làm Discord thu hồi token (đã xảy ra 4/12: US→PL→TH→GB→ID trong 2 phút 33 giây).`,
-      }, { status: 409 });
+    if (lock && lock.country !== wantCountry) {
+      console.log(`[HiddenEnroll] Đổi nước ${lock.country} → ${wantCountry} cho token (không chặn)`);
     }
-    if (!lock || lock.country !== wantCountry) {
-      countryLocks.set(tokenId, { country: wantCountry, at: Date.now() });
-      console.log(`[HiddenEnroll] Ghim nước ${wantCountry} cho token trong ${COUNTRY_LOCK_MS / 60000} phút`);
-    }
+    countryLocks.set(tokenId, { country: wantCountry, at: Date.now() });
     const sessionBefore = (getStickyProxy(tokenId)?.countryCode || "").toUpperCase();
     if (sessionBefore && wantCountry && sessionBefore !== wantCountry) {
       console.log(`[HiddenEnroll] Quest ${wantCountry}: chỉ dùng proxy ${wantCountry} cho request enroll, token vẫn ở ${sessionBefore}`);

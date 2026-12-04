@@ -75,6 +75,52 @@ export interface LoginResult {
  *   binds the captcha challenge to a session_id + rqtoken. If missing on retry,
  *   Discord will reject the captcha_key and ask for a new one (loop).
  */
+
+/**
+ * Gửi POST tới Discord qua proxy (nếu có). Không có proxy thì fetch thẳng.
+ * Dùng proxy CÙNG NƯỚC với owner để token sinh ra ở IP dân dụng cùng nước, sau
+ * đó trình duyệt dùng tiếp từ wifi nhà — cùng nước, không phải nhảy nước.
+ */
+function postViaProxy(
+  url: string,
+  headers: Record<string, string>,
+  body: string,
+  proxyUri?: string,
+): Promise<Response> {
+  if (!proxyUri) {
+    return fetch(url, { method: "POST", headers, body });
+  }
+  return new Promise((resolve, reject) => {
+    const agent = new HttpsProxyAgent(proxyUri, { keepAlive: false });
+    const u = new URL(url);
+    const req = https.request(
+      {
+        hostname: u.hostname,
+        port: 443,
+        path: u.pathname + u.search,
+        method: "POST",
+        headers: { ...headers, "Content-Length": Buffer.byteLength(body).toString() },
+        agent,
+        timeout: 30000,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("end", () => {
+          resolve(new Response(Buffer.concat(chunks).toString("utf-8"), {
+            status: res.statusCode || 0,
+            headers: { "content-type": "application/json" },
+          }));
+        });
+      },
+    );
+    req.on("error", reject);
+    req.on("timeout", () => req.destroy(new Error("proxy timeout")));
+    req.write(body);
+    req.end();
+  });
+}
+
 export async function discordPasswordLogin(opts: {
   login: string;       // email or phone
   password: string;
@@ -108,11 +154,7 @@ export async function discordPasswordLogin(opts: {
   const headers = buildDiscordHeaders(ua, superProps);
   // Sử dụng proxy pool — tránh IP server bị Discord rate-limit
   // (nhiều user dùng chung 1 IP server → Discord flag spam → yêu cầu captcha thật + lock)
-  const res = await fetch(`${DISCORD_API}/auth/login`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-  });
+  const res = await postViaProxy(`${DISCORD_API}/auth/login`, headers, JSON.stringify(body), opts.proxyUri);
 
   return parseLoginResponse(res);
 }
@@ -129,6 +171,7 @@ export async function discordMfaVerify(opts: {
   ticket: string;
   method: "totp" | "sms";
   loginSessionId?: string;  // MUST match the sessionId used in discordPasswordLogin
+  proxyUri?: string;
 }): Promise<LoginResult> {
   try { await initBuildVersion(); } catch { /* ignore */ }
 
@@ -138,16 +181,17 @@ export async function discordMfaVerify(opts: {
 
   const path = opts.method === "sms" ? "/auth/mfa/sms" : "/auth/mfa/totp";
   // Sử dụng proxy pool — tránh IP server bị Discord rate-limit
-  const res = await fetch(`${DISCORD_API}${path}`, {
-    method: "POST",
+  const res = await postViaProxy(
+    `${DISCORD_API}${path}`,
     headers,
-    body: JSON.stringify({
+    JSON.stringify({
       code: opts.code,
       ticket: opts.ticket,
       gift_code_sku_id: null,
       login_source: "urn:discord:app:login",
     }),
-  });
+    opts.proxyUri,
+  );
 
   return parseLoginResponse(res);
 }
