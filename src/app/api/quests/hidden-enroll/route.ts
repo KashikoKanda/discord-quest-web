@@ -13,6 +13,20 @@ import { tokenIdOf } from "@/lib/tokenCheck";
 const DISCORD_API = "https://discord.com/api/v10";
 
 /**
+ * KHOÁ QUỐC GIA THEO TOKEN.
+ *
+ * Bằng chứng log 4/12/2026 (token t_NzMyMjI3OD): bốn lần enroll THÀNH CÔNG qua
+ * bốn nước khác nhau US → PL → TH → GB trong 118 giây, lần thứ năm sang ID thì
+ * Discord trả 401 và token chết. Không có identity nào cứu được việc một phiên
+ * nhảy nước mỗi 40 giây: đó đúng là mẫu phiên bị đánh cắp.
+ *
+ * Vì vậy mỗi token chỉ được dùng MỘT nước proxy trong một cửa sổ 45 phút. Muốn
+ * đổi nước phải chờ hết cửa sổ (hoặc truyền force=true khi thật sự chấp nhận).
+ */
+const COUNTRY_LOCK_MS = 45 * 60 * 1000;
+const countryLocks = new Map<string, { country: string; at: number }>();
+
+/**
  * Parse Discord API error response thành message tiếng Việt có ý nghĩa
  * Phân biệt giữa: tài khoản không đủ điều kiện, quest không tồn tại, đã nhận, giới hạn vùng miền, v.v.
  */
@@ -155,7 +169,7 @@ export async function POST(request: NextRequest) {
   // nước quest, enroll một request, đóng ngay, KHÔNG ghim vào token. Phiên
   // trình duyệt ở IP nhà vẫn chạy song song (owner chốt: giữ IP gốc).
   try {
-    const { token, questId, countryCode, tokenId: clientTokenId, isMobile, questData, identity: bodyIdentity } = await request.json();
+    const { token, questId, countryCode, tokenId: clientTokenId, isMobile, questData, identity: bodyIdentity, force } = await request.json();
 
     if (!token || !questId || !countryCode) {
       return NextResponse.json({ error: "Thiếu token, questId hoặc countryCode" }, { status: 400 });
@@ -167,6 +181,24 @@ export async function POST(request: NextRequest) {
     // ghim lại làm proxy của token. Token giữ nguyên proxy riêng của uid
     // (sticky 24h, mỗi UID một proxy); sau khi enroll xong là quay về proxy cũ.
     const wantCountry = String(countryCode).toUpperCase();
+
+    // Chặn nhảy nước liên tục cho cùng một token.
+    const lock = countryLocks.get(tokenId);
+    if (lock && lock.country !== wantCountry && force !== true && Date.now() - lock.at < COUNTRY_LOCK_MS) {
+      const mins = Math.max(1, Math.ceil((COUNTRY_LOCK_MS - (Date.now() - lock.at)) / 60000));
+      console.log(`[HiddenEnroll] KHOÁ NƯỚC: token đang ${lock.country}, xin ${wantCountry}, còn ${mins} phút — từ chối`);
+      return NextResponse.json({
+        success: false,
+        proxyError: "country_locked",
+        lockedCountry: lock.country,
+        lockedMinutesLeft: mins,
+        error: `Token đang khoá nước ${lock.country}, còn ${mins} phút. Nhảy sang ${wantCountry} ngay sẽ làm Discord thu hồi token (đã xảy ra 4/12: US→PL→TH→GB→ID trong 2 phút 33 giây).`,
+      }, { status: 409 });
+    }
+    if (!lock || lock.country !== wantCountry) {
+      countryLocks.set(tokenId, { country: wantCountry, at: Date.now() });
+      console.log(`[HiddenEnroll] Ghim nước ${wantCountry} cho token trong ${COUNTRY_LOCK_MS / 60000} phút`);
+    }
     const sessionBefore = (getStickyProxy(tokenId)?.countryCode || "").toUpperCase();
     if (sessionBefore && wantCountry && sessionBefore !== wantCountry) {
       console.log(`[HiddenEnroll] Quest ${wantCountry}: chỉ dùng proxy ${wantCountry} cho request enroll, token vẫn ở ${sessionBefore}`);

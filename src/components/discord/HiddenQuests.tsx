@@ -1356,7 +1356,15 @@ export default function HiddenQuests() {
           }),
         });
         const j = (await r.json().catch(() => null)) as
-          | { success?: boolean; message?: string; error?: string; discordCode?: number; proxyError?: string }
+          | {
+              success?: boolean;
+              message?: string;
+              error?: string;
+              discordCode?: number;
+              proxyError?: string;
+              lockedCountry?: string;
+              lockedMinutesLeft?: number;
+            }
           | null;
         data = {
           success: j?.success === true,
@@ -1373,7 +1381,21 @@ export default function HiddenQuests() {
             : `Proxy ${cc} trả: ${data.error || data.message || "không rõ"}`,
           timestamp: Date.now(),
         });
-        if (data.success) break;
+        if (data.success) {
+          // Giãn cách giữa các lần nhận: log 4/12 cho thấy 4 quest liên tiếp trong
+          // 118 giây (mỗi nước một proxy) là thứ làm Discord cắt phiên.
+          setEnrollCooldown(20);
+          break;
+        }
+        // Token đang bị khoá ở nước khác: KHÔNG nhảy nước, KHÔNG quay về IP nhà.
+        if (data.proxyError === "country_locked") {
+          addLog({
+            level: "warn",
+            message: `Đang khoá nước ${data.lockedCountry || "?"} — chờ hết cửa sổ rồi hãy nhận quest nước khác`,
+            timestamp: Date.now(),
+          });
+          break;
+        }
         // 429 = quá nhiều request: dừng hẳn, đếm ngược, không gửi thêm.
         if (r.status === 429 || data.discordCode === 429 || /rate limit|giới hạn tần suất/i.test(String(data.error || ""))) {
           const wait = 30;
