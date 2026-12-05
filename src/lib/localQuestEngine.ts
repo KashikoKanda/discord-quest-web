@@ -11,7 +11,7 @@
  * tới và cho phép header Authorization, nên trình duyệt gọi thẳng được.
  */
 
-import { buildDiscordHeaders, getDeviceIdentity } from "@/lib/deviceIdentity";
+import { buildDiscordHeaders, ensureIdentity, getDeviceIdentity } from "@/lib/deviceIdentity";
 import { waitIfPaused } from "@/lib/sessionGate";
 
 const API = "https://discord.com/api/v9";
@@ -137,6 +137,29 @@ export function startLocalEngine(
     return { ok: res.ok, status: res.status, json };
   };
 
+  // Bộ properties cho Identify: lấy từ super-properties của token nếu có, thiếu
+  // thì suy từ chính trình duyệt đang chạy (UA mặc định của máy).
+  const idProperties = () => {
+    let base: Record<string, unknown> = {};
+    const raw = ensureIdentity(tok)?.superProperties;
+    if (raw) {
+      try { base = JSON.parse(atob(raw)) as Record<string, unknown>; } catch { /* không phải base64 JSON */ }
+    }
+    const ua = navigator.userAgent;
+    const isAndroid = /Android/i.test(ua);
+    const isIOS = /iPhone|iPad/i.test(ua);
+    return {
+      os: (base.os as string) || (isAndroid ? "Android" : isIOS ? "iOS" : "Windows"),
+      browser: (base.browser as string) || "Chrome",
+      device: (base.device as string) || "",
+      system_locale: (base.system_locale as string) || navigator.language || "vi-VN",
+      browser_user_agent: ua,
+      os_version: (base.os_version as string) || (isAndroid ? "13" : "10"),
+      client_build_number: (base.client_build_number as number) || 678976,
+      release_channel: (base.release_channel as string) || "stable",
+    };
+  };
+
   const openGateway = (activity: { name: string; application_id: string } | null) =>
     new Promise<void>((resolve) => {
       try {
@@ -156,16 +179,10 @@ export function startLocalEngine(
               d: {
                 token: tok,
                 capabilities: 125,
-                properties: {
-                  os: "Windows",
-                  browser: "Chrome",
-                  device: "",
-                  system_locale: "vi-VN",
-                  browser_user_agent: navigator.userAgent,
-                  os_version: "10",
-                  client_build_number: 678976,
-                  release_channel: "stable",
-                },
+                // Dùng ĐÚNG bộ định danh mặc định đã cấp cho token (super-properties
+                // từ dữ liệu thiết bị), không hardcode Windows/Chrome để khỏi lệch
+                // với REST cùng token.
+                properties: idProperties(),
                 presence: {
                   since: 0,
                   status: "online",

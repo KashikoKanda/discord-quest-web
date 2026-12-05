@@ -312,31 +312,9 @@ export default function Home() {
       });
   }, [isLoggedIn, token, page, setGuildMember, setGuildCheckLoading]);
 
-  // Auto-quest loop restore — fires once per login session, after the FIRST
-  // guild check completes.
-  useEffect(() => {
-    if (!isLoggedIn || !token || !guildCheckedOnce) return;
-    if (autoQuestRestoreAttempted.current) return;
-    autoQuestRestoreAttempted.current = true;
-
-    const tokenId = `t_${token.slice(0, 16)}`;
-    const pushToggle = async (enabled: boolean) => {
-      try {
-        await fetch("/api/quests/auto-loop", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ tokenId, token, enabled, isVerified }),
-        });
-      } catch { /* swallow */ }
-    };
-
-    if (isGuildMember && isVerified && autoQuestEnabled) {
-      pushToggle(true);
-    } else if (!isGuildMember && autoQuestEnabled) {
-      setAutoQuestEnabled(false);
-      pushToggle(false);
-    }
-  }, [isLoggedIn, token, guildCheckedOnce, isGuildMember, isVerified, autoQuestEnabled, setAutoQuestEnabled]);
+  // Auto-quest loop phía server ĐÃ BỎ: route /api/quests/auto-loop nhận token
+  // rồi server gọi Discord từ IP Render, đúng mẫu làm token bị thu hồi. Quest
+  // giờ chỉ chạy trong trình duyệt (localQuestEngine) từ mạng nhà.
 
   if (!restored || sessionChecking) {
     return <LoadingSplash />;

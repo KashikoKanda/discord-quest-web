@@ -228,7 +228,10 @@ export function buildDiscordHeaders(token: string, extra?: Record<string, string
   if (usable(id?.fingerprint)) h["X-Fingerprint"] = id!.fingerprint as string;
   if (usable(id?.installationId)) h["X-Installation-Id"] = id!.installationId as string;
   if (usable(id?.debugOptions)) h["X-Debug-Options"] = id!.debugOptions as string;
-  if (usable(id?.clientVersion)) h["X-Discord-Client-Version"] = id!.clientVersion as string;
+  // KHÔNG gửi X-Discord-Client-Version: header này nằm NGOÀI
+  // access-control-allow-headers của discord.com nên preflight OPTIONS bị chặn,
+  // trình duyệt không gửi request đi và fetch ném "Failed to fetch" — đây chính
+  // là lý do bấm "Bắt đầu làm quest" không chạy được quest nào.
   if (usable(id?.acceptLanguageHeader)) h["Accept-Language"] = id!.acceptLanguageHeader as string;
   if (!h["X-Discord-Locale"] && !h["x-discord-locale"]) h["X-Discord-Locale"] = id?.locale || "vi";
   if (!h["X-Discord-Timezone"] && !h["x-discord-timezone"]) h["X-Discord-Timezone"] = id?.timezone || "Asia/Saigon";
