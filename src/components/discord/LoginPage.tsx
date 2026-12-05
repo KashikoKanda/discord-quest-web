@@ -371,7 +371,8 @@ function TokenLogin({ onLoginSuccess, parentLoading, proxyCountry }: {
     // Trình duyệt không làm được việc này (Discord trả 50067 cho Origin của
     // trang), nên login email/mật khẩu chạy bằng script trên chính máy owner:
     // request đi từ wifi nhà, không qua Render, không qua proxy.
-    const cmd = "node scripts/local-login.mjs";
+    // Tải script thẳng từ web rồi chạy, không cần clone repo về máy.
+    const cmd = "curl -sO https://discord-quests.onrender.com/local-login.mjs && node local-login.mjs";
     return (
       <div>
         {modeTabs}
@@ -381,9 +382,9 @@ function TokenLogin({ onLoginSuccess, parentLoading, proxyCountry }: {
           </p>
           <ol className="mb-3 space-y-1.5">
             {[
-              "Mở Terminal (hoặc Termux) tại thư mục dự án.",
-              "Chạy lệnh bên dưới rồi nhập email và mật khẩu Discord.",
-              "Dán khối JSON script in ra vào tab Token.",
+              "Termux/điện thoại: cài Node một lần bằng lệnh pkg install nodejs",
+              "Dán lệnh bên dưới: nó tải script về máy rồi chạy luôn, không cần clone repo.",
+              "Nhập email và mật khẩu Discord, xong dán khối JSON vào tab Token.",
             ].map((t, i) => (
               <li key={i} className="flex gap-2 text-[11px] leading-relaxed text-white/55">
                 <span className="mt-[1px] flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-[9.5px] font-semibold text-white/60">
