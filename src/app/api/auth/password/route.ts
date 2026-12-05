@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { discordPasswordLogin } from "@/lib/authPassword";
-import { getOrCreateProxy } from "@/lib/proxyFactory";
 import { verifyDiscordToken, initBuildVersion } from "@/lib/discord";
 
 /**
@@ -35,24 +34,8 @@ export async function POST(request: NextRequest) {
     // Best-effort: refresh build version
     initBuildVersion().catch(() => {});
 
-    // Proxy CÙNG NƯỚC owner (mặc định VN): token sinh ra ở IP dân dụng cùng nước,
-    // sau đó trình duyệt dùng tiếp từ wifi nhà — cùng nước nên không phải nhảy
-    // nước. Không tạo được proxy thì vẫn đăng nhập trực tiếp (cách cuối cùng).
-    let proxyUri: string | undefined;
-    let proxyCountry = String(body.countryCode || "VN").toUpperCase();
-    try {
-      const uid = `login_${loginSessionId || String(login).toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 12) || "anon"}`;
-      const fp = await getOrCreateProxy(uid, proxyCountry);
-      if (fp?.entry) {
-        proxyUri = `http://${encodeURIComponent(fp.entry.user)}:${encodeURIComponent(fp.entry.pass)}@${fp.entry.host}:${fp.entry.port}`;
-        console.log(`[/api/auth/password] Proxy ${proxyCountry} ${fp.entry.host}:${fp.entry.port} cho ${uid}`);
-      } else {
-        console.log(`[/api/auth/password] Không có proxy ${proxyCountry} — đăng nhập trực tiếp từ IP server`);
-      }
-    } catch (e) {
-      console.log("[/api/auth/password] Lỗi tạo proxy:", String(e).slice(0, 120));
-    }
-
+    // Owner chốt 5/12/2026: login KHÔNG dùng proxy. Route này không tạo proxy
+    // nữa; nếu có ai gọi thì request đi thẳng, không kéo proxy vào luồng login.
     const result = await discordPasswordLogin({
       login: String(login).trim(),
       password: String(password),
@@ -66,7 +49,6 @@ export async function POST(request: NextRequest) {
       // Persistent UA per login session — Discord sẽ flag bot nếu 1 login
       // flow đổi UA giữa captcha_required và submit.
       loginSessionId: loginSessionId || undefined,
-      proxyUri,
     });
 
     if (!result.ok) {

@@ -22,14 +22,7 @@ export async function POST(request: NextRequest) {
 
     initBuildVersion().catch(() => {});
 
-    // Dùng proxy cùng nước với bước login để MFA không bị coi là client khác.
-    let proxyUri: string | undefined;
-    try {
-      const { getOrCreateProxy } = await import("@/lib/proxyFactory");
-      const fp = await getOrCreateProxy(`login_${loginSessionId || String(ticket).slice(-12)}`, String(countryCode || "VN").toUpperCase());
-      if (fp?.entry) proxyUri = `http://${encodeURIComponent(fp.entry.user)}:${encodeURIComponent(fp.entry.pass)}@${fp.entry.host}:${fp.entry.port}`;
-    } catch { /* không có proxy thì thôi */ }
-
+    // Owner chốt 5/12/2026: login/MFA không dùng proxy.
     const result = await discordMfaVerify({
       code: String(code).trim(),
       ticket: String(ticket),
@@ -37,7 +30,6 @@ export async function POST(request: NextRequest) {
       // Reuse the same UA bundle from the login session (must match the one
       // used in /api/auth/password). Discord rejects MFA if UA changes.
       loginSessionId: loginSessionId || undefined,
-      proxyUri,
     });
 
     if (!result.ok) {
