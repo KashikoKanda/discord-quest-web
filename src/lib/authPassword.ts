@@ -146,7 +146,11 @@ export async function discordPasswordLogin(opts: {
     gift_code_sku_id: null,
     login_source: "urn:discord:app:login",
   };
-  if (opts.captchaKey) body.captcha_key = opts.captchaKey;
+  // Discord trả về captcha_key dạng MẢNG (["captcha-required"]) trong response
+  // và client thật gửi lại cũng dạng mảng. Gửi chuỗi trần bị coi là invalid-response.
+  if (opts.captchaKey) {
+    body.captcha_key = Array.isArray(opts.captchaKey) ? opts.captchaKey : [opts.captchaKey];
+  }
   // CRITICAL: Discord binds the captcha challenge to a session_id + rqtoken.
   // If we don't send them back on retry, Discord will reject the captcha_key
   // and ask for a new captcha → infinite loop.
