@@ -367,50 +367,13 @@ function TokenLogin({ onLoginSuccess, parentLoading, proxyCountry }: {
   );
 
   if (authMode === "email") {
-    // Owner chốt 5/12/2026: login KHÔNG dùng proxy, đi thẳng mạng nhà.
-    // Trình duyệt không làm được việc này (Discord trả 50067 cho Origin của
-    // trang), nên login email/mật khẩu chạy bằng script trên chính máy owner:
-    // request đi từ wifi nhà, không qua Render, không qua proxy.
-    // Tải script thẳng từ web rồi chạy, không cần clone repo về máy.
-    const cmd = "curl -sO https://discord-quests.onrender.com/local-login.mjs && node local-login.mjs";
+    // Login email/mật khẩu chạy trực tiếp trên web: form gửi /api/auth/password
+    // (server gọi Discord, không proxy), Discord trả captcha_required thì widget
+    // hCaptcha hiện ra để người dùng tự giải rồi gửi lại kèm session_id + rqtoken.
     return (
       <div>
         {modeTabs}
-        <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-3">
-          <p className="mb-2 text-[11px] font-semibold text-white/70">
-            Đăng nhập email + mật khẩu · mạng nhà, không proxy
-          </p>
-          <ol className="mb-3 space-y-1.5">
-            {[
-              "Termux/điện thoại: cài Node một lần bằng lệnh pkg install nodejs",
-              "Dán lệnh bên dưới: nó tải script về máy rồi chạy luôn, không cần clone repo.",
-              "Nhập email và mật khẩu Discord, xong dán khối JSON vào tab Token.",
-            ].map((t, i) => (
-              <li key={i} className="flex gap-2 text-[11px] leading-relaxed text-white/55">
-                <span className="mt-[1px] flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-[9.5px] font-semibold text-white/60">
-                  {i + 1}
-                </span>
-                <span>{t}</span>
-              </li>
-            ))}
-          </ol>
-          <div className="mb-2 flex items-center gap-2 rounded-lg border border-white/[0.07] bg-black/30 px-2.5 h-9">
-            <code className="flex-1 min-w-0 truncate text-[11px] font-mono text-[#B9BFFF]">{cmd}</code>
-            <button
-              type="button"
-              onClick={async () => {
-                try { await navigator.clipboard.writeText(cmd); } catch { /* ignore */ }
-              }}
-              className="shrink-0 h-6 px-2 rounded-md text-[10.5px] font-semibold bg-[#5865F2]/15 border border-[#5865F2]/30 text-[#B9BFFF] hover:bg-[#5865F2]/25 transition-colors"
-            >
-              Copy
-            </button>
-          </div>
-          <p className="text-[10.5px] leading-relaxed text-white/35">
-            Token sinh ra ngay tại máy ông nên sau đó quest cũng chạy từ đúng IP đó, không có chuyện
-            hai IP và không đi qua proxy nào.
-          </p>
-        </div>
+        <EmailLogin onLoginSuccess={onLoginSuccess} parentLoading={loading} />
       </div>
     );
   }
