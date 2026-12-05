@@ -24,23 +24,51 @@ const UA =
   "Chrome/138.0.0.0 Safari/537.36";
 
 function ask(question) {
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  return new Promise((resolve) => rl.question(question, (a) => { rl.close(); resolve(a.trim()); }));
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    rl.question(question, (a) => { rl.close(); resolve(String(a).trim()); });
+  });
 }
 
+/**
+ * Nhập mật khẩu không hiện ký tự. Dùng raw mode trên cùng stdin, và có đường
+ * dự phòng khi không phải terminal (pipe) — trước đây hàm này tạo readline lồng
+ * nhau nên trên Termux nhập email xong là treo, không hiện ô mật khẩu.
+ */
 function askHidden(question) {
+  const stdin = process.stdin;
+  const canRaw = Boolean(stdin.isTTY && typeof stdin.setRawMode === "function");
+  if (!canRaw) return ask(question);
   return new Promise((resolve) => {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-    const onData = (char) => {
-      if (["\n", "\r", "\u0004"].includes(char.toString())) {
-        process.stdin.removeListener("data", onData);
-      } else {
-        process.stdout.write("*");
+    process.stdout.write(question);
+    stdin.resume();
+    stdin.setEncoding("utf8");
+    try { stdin.setRawMode(true); } catch { return resolve(""); }
+    let buf = "";
+    let finished = false;
+    const finish = (value) => {
+      if (finished) return;
+      finished = true;
+      try { stdin.setRawMode(false); } catch { /* ignore */ }
+      stdin.removeListener("data", onData);
+      stdin.pause();
+      process.stdout.write("\n");
+      resolve(value);
+    };
+    const onData = (chunk) => {
+      for (const ch of String(chunk)) {
+        if (ch === "\r" || ch === "\n") return finish(buf);
+        if (ch === "\u0004") return finish(buf);
+        if (ch === "\u0003") { process.stdout.write("\n"); process.exit(130); }
+        if (ch === "\u007f" || ch === "\b") {
+          if (buf.length > 0) { buf = buf.slice(0, -1); process.stdout.write("\b \b"); }
+        } else if (ch >= " ") {
+          buf += ch;
+          process.stdout.write("*");
+        }
       }
     };
-    process.stdout.write(question);
-    process.stdin.on("data", onData);
-    rl.question("", (a) => { rl.close(); process.stdout.write("\n"); resolve(a.trim()); });
+    stdin.on("data", onData);
   });
 }
 
@@ -82,9 +110,15 @@ async function main() {
   if (res.json && res.json.captcha_sitekey) {
     console.log("\nDiscord yêu cầu captcha.");
     console.log("  sitekey:", res.json.captcha_sitekey, "| service:", res.json.captcha_service || "hcaptcha");
-    console.log("  Cách qua: mở https://discord.com/login trên trình duyệt, đăng nhập tới bước captcha,");
-    console.log("  F12 → Network → request 'login' → copy giá trị captcha_key trong payload, dán vào đây.");
-    const captchaKey = await ask("captcha_key: ");
+    console.log("  Cách 1 (nhanh): mở https://discord.com/login trên máy, đăng nhập tới bước captcha,");
+    console.log("  F12 → Network → request 'login' → copy captcha_key trong payload, dán vào đây.");
+    console.log("  Cách 2 (khỏi captcha): đăng nhập Discord bằng QR trên trình duyệt, rồi dán khối");
+    console.log("  dữ liệu thiết bị vào ô Token của web. Bỏ trống ở đây để thoát.");
+    const captchaKey = await ask("captcha_key (Enter để thoát): ");
+    if (!captchaKey) {
+      console.log("\nĐã thoát. Dùng cách 2 ở trên nếu không muốn giải captcha.");
+      process.exit(0);
+    }
     body = {
       ...body,
       captcha_key: captchaKey,
@@ -151,6 +185,7 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error("Lỗi:", e?.message || e);
+  console.error("\nLỗi:", e?.message || e);
+  console.error("Nếu là lỗi mạng, kiểm tra wifi/4G rồi chạy lại lệnh.");
   process.exit(1);
 });
