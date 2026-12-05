@@ -23,6 +23,19 @@ export async function POST(request: NextRequest) {
     initBuildVersion().catch(() => {});
 
     // Owner chốt 5/12/2026: login/MFA không dùng proxy.
+    // MFA phai di CUNG IP voi buoc login: token sinh o nuoc nao thi MFA cung nuoc do.
+    const wantCc = String(countryCode || "VN").toUpperCase();
+    let proxyUri: string | undefined;
+    try {
+      const { getOrCreateProxy } = await import("@/lib/proxyFactory");
+      const uid = `login_${String(loginSessionId || ticket).replace(/[^a-zA-Z0-9]/g, "").slice(-24)}`;
+      const fp = await getOrCreateProxy(uid, wantCc);
+      if (fp?.entry) {
+        proxyUri = `http://${encodeURIComponent(fp.entry.user)}:${encodeURIComponent(fp.entry.pass)}@${fp.entry.host}:${fp.entry.port}`;
+        console.log(`[/api/auth/mfa] MFA qua proxy ${wantCc} ${fp.entry.host}:${fp.entry.port}`);
+      }
+    } catch { /* khong co proxy thi thoi */ }
+
     const result = await discordMfaVerify({
       code: String(code).trim(),
       ticket: String(ticket),
@@ -30,6 +43,7 @@ export async function POST(request: NextRequest) {
       // Reuse the same UA bundle from the login session (must match the one
       // used in /api/auth/password). Discord rejects MFA if UA changes.
       loginSessionId: loginSessionId || undefined,
+      proxyUri,
     });
 
     if (!result.ok) {

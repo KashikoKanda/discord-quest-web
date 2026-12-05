@@ -22,7 +22,7 @@ import { verifyDiscordToken, initBuildVersion } from "@/lib/discord";
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { login, password, captchaKey, captchaSessionId, captchaRqtoken, loginSessionId } = body;
+    const { login, password, captchaKey, captchaSessionId, captchaRqtoken, loginSessionId, countryCode } = body;
 
     if (!login || !password) {
       return NextResponse.json(
@@ -34,8 +34,25 @@ export async function POST(request: NextRequest) {
     // Best-effort: refresh build version
     initBuildVersion().catch(() => {});
 
-    // Owner chốt 5/12/2026: login KHÔNG dùng proxy. Route này không tạo proxy
-    // nữa; nếu có ai gọi thì request đi thẳng, không kéo proxy vào luồng login.
+    // Token phai sinh ra o DUNG NUOC cua owner. Login tu IP Render (US) lam
+    // Discord gui thong bao "dang nhap o noi khac" roi thu hoi token khi phien
+    // dung tu wifi nha VN (owner xac nhan 5/12/2026). Dung proxy dan dung CUNG
+    // NUOC (VN): token sinh o VN, dung o nha VN -> cung nuoc, khong doi vung.
+    const wantCc = String(countryCode || "VN").toUpperCase();
+    let proxyUri: string | undefined;
+    try {
+      const { getOrCreateProxy } = await import("@/lib/proxyFactory");
+      const uid = `login_${String(loginSessionId || login).replace(/[^a-zA-Z0-9]/g, "").slice(-24)}`;
+      const fp = await getOrCreateProxy(uid, wantCc);
+      if (fp?.entry) {
+        proxyUri = `http://${encodeURIComponent(fp.entry.user)}:${encodeURIComponent(fp.entry.pass)}@${fp.entry.host}:${fp.entry.port}`;
+        console.log(`[/api/auth/password] Login qua proxy ${wantCc} ${fp.entry.host}:${fp.entry.port}`);
+      } else {
+        console.log(`[/api/auth/password] Khong tao duoc proxy ${wantCc} - login truc tiep`);
+      }
+    } catch (e) {
+      console.log("[/api/auth/password] Loi tao proxy:", e instanceof Error ? e.message : String(e));
+    }
     const result = await discordPasswordLogin({
       login: String(login).trim(),
       password: String(password),
@@ -49,6 +66,7 @@ export async function POST(request: NextRequest) {
       // Persistent UA per login session — Discord sẽ flag bot nếu 1 login
       // flow đổi UA giữa captcha_required và submit.
       loginSessionId: loginSessionId || undefined,
+      proxyUri,
     });
 
     if (!result.ok) {
