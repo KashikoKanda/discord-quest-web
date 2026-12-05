@@ -13,6 +13,8 @@ import AppSidebar from "@/components/discord/Sidebar";
 import MobileTabBar from "@/components/discord/MobileTabBar";
 import ErrorBoundary from "@/components/discord/ErrorBoundary";
 import NotVerifiedScreen from "@/components/discord/NotVerifiedScreen";
+import { verifyTokenLocal } from "@/lib/localLogin";
+import { checkGuildMembership } from "@/lib/guildCheck";
 
 /* ─── Loading splash — CSS-only aurora mesh + minimal progress bar ───
    Matches the new source design: 3 aurora-blob CSS keyframes, no
@@ -202,24 +204,19 @@ export default function Home() {
     if (!isLoggedIn || !token || tokenChecked.current) return;
     tokenChecked.current = true;
 
-    fetch("/api/auth/check", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token }),
-    })
-      .then((res) => {
-        // Network error hoặc server error → KHÔNG logout (chỉ logout khi 401)
-        if (!res.ok && res.status !== 401) return null;
-        return res.json();
-      })
-      .then((data) => {
-        // Chỉ logout khi server xác nhận token expired (data.tokenExpired === true)
-        if (data && data.alive === false && data.tokenExpired === true) {
+    // Kiểm tra token NGAY TRONG TRÌNH DUYỆT (IP nhà). Trước đây gọi
+    // /api/auth/check để server hỏi Discord bằng token: mỗi lần đổi trang là một
+    // request mang token từ IP Render với identity Electron, lệch hẳn phiên
+    // Chrome đang chạy → Discord thu hồi. Log 5/12 11:23:29 có dòng
+    // "[Discord] Created new fingerprint for token ... Electron/35.7.5".
+    verifyTokenLocal(token)
+      .then((r) => {
+        if (!r.ok && r.status === 401) {
           try { sessionStorage.setItem("dq_token_expired", "1"); } catch { /* ignore */ }
           logout();
         }
       })
-      .catch(() => { /* Network error — don't logout */ });
+      .catch(() => { /* lỗi mạng — không logout */ });
   }, [isLoggedIn, token, logout]);
 
   // ─── Session heartbeat — multi-session mode ───
@@ -301,21 +298,15 @@ export default function Home() {
   useEffect(() => {
     if (!isLoggedIn || !token) return;
     setGuildCheckLoading(true);
-    fetch("/api/auth/guild-check", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token }),
-    })
-      .then((res) => {
-        if (!res.ok) return null;
-        return res.json();
-      })
-      .then((data) => {
-        if (data && data.isMember !== undefined) {
-          setGuildMember(data.isMember, data.guildName, data.guildIcon);
+    // Kiểm tra thành viên server bằng chính trình duyệt (IP nhà), không để
+    // server gọi Discord bằng token nữa — cùng lý do với phần token check ở trên.
+    checkGuildMembership(token)
+      .then((r) => {
+        if (r && typeof r.member === "boolean") {
+          setGuildMember(r.member, r.name || undefined, r.icon || undefined);
         }
       })
-      .catch(() => { /* Network error — don't change existing membership state */ })
+      .catch(() => { /* lỗi mạng — giữ nguyên trạng thái cũ */ })
       .finally(() => {
         setGuildCheckLoading(false);
       });

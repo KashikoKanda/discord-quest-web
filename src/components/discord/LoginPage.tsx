@@ -954,7 +954,12 @@ function EmailLogin({ onLoginSuccess, parentLoading }: {
         type="text"
         placeholder="email@example.com hoặc +84..."
         value={loginInput}
-        onChange={(e) => setLoginInput(e.target.value)}
+        onChange={(e) => {
+          // Gõ tới "@" là tự điền gmail.com cho nhanh (owner yêu cầu 5/12/2026).
+          // Chỉ điền khi "@" nằm ở cuối và chưa có domain nào sau nó.
+          const v = e.target.value;
+          setLoginInput(/@$/.test(v) ? `${v}gmail.com` : v);
+        }}
         onKeyDown={(e) => e.key === "Enter" && !isLoading && doLogin()}
         autoComplete="username"
         disabled={isLoading}
