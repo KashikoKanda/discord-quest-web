@@ -1289,9 +1289,10 @@ export default function LoginPage() {
       </header>
 
       {/* ─── Main: 2-column hero layout ─── */}
-      <main className="flex-1 grid lg:grid-cols-2 gap-8 lg:gap-16 px-6 lg:px-12 xl:px-16 py-6 lg:py-12 relative z-10 max-w-[1400px] mx-auto w-full">
+      <main className="flex-1 grid lg:grid-cols-2 gap-6 lg:gap-16 px-4 sm:px-6 lg:px-12 xl:px-16 py-4 lg:py-12 relative z-10 max-w-[1400px] mx-auto w-full overflow-x-hidden">
         {/* LEFT: hero content */}
-        <div className="flex flex-col justify-center">
+        {/* Trên điện thoại ẩn khối giới thiệu để thẻ đăng nhập không bị đẩy xuống dưới màn hình. */}
+        <div className="hidden lg:flex flex-col justify-center">
           {/* Status pill */}
           <div
             className="inline-flex self-start items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] mb-6 animate-fade-up"
